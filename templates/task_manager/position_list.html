@@ -3,7 +3,9 @@
 {% block content %}
   <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
     <h1 class="page-title h3 mb-0">Positions</h1>
-    <a href="{% url 'task_manager:position-create' %}" class="btn btn-primary"><i class="bi bi-plus-lg"></i> New position</a>
+    {% if perms.task_manager.add_position %}
+      <a href="{% url 'task_manager:position-create' %}" class="btn btn-primary"><i class="bi bi-plus-lg"></i> New position</a>
+    {% endif %}
   </div>
   {% include "includes/search_form.html" %}
   {% if position_list %}
@@ -13,8 +15,12 @@
           <li class="list-group-item d-flex justify-content-between align-items-center">
             <span class="fw-semibold">{{ item.name }}</span>
             <span class="d-flex gap-3">
-              <a href="{% url 'task_manager:position-update' pk=item.id %}" title="Edit"><i class="bi bi-pencil"></i></a>
-              <a href="{% url 'task_manager:position-delete' pk=item.id %}" class="text-danger" title="Delete"><i class="bi bi-trash"></i></a>
+              {% if perms.task_manager.change_position %}
+                <a href="{% url 'task_manager:position-update' pk=item.id %}" title="Edit"><i class="bi bi-pencil"></i></a>
+              {% endif %}
+              {% if perms.task_manager.delete_position %}
+                <a href="{% url 'task_manager:position-delete' pk=item.id %}" class="text-danger" title="Delete"><i class="bi bi-trash"></i></a>
+              {% endif %}
             </span>
           </li>
         {% endfor %}

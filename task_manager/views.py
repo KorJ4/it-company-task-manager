@@ -1,6 +1,13 @@
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.db.models import QuerySet
+from django.contrib.auth.mixins import (
+    LoginRequiredMixin,
+    PermissionRequiredMixin,
+    UserPassesTestMixin,
+)
+from django.core.exceptions import PermissionDenied
+from django.db.models import ProtectedError, QuerySet
+from django.forms import Form
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse_lazy
@@ -14,6 +21,8 @@ from task_manager.forms import (
     WorkerUpdateForm,
 )
 from task_manager.models import Position, Tag, Task, TaskType, Worker
+
+DASHBOARD_TASKS_LIMIT = 5
 
 
 class ModelNameMixin:
@@ -53,6 +62,47 @@ class FormPageMixin(LoginRequiredMixin, ModelNameMixin):
 class DeletePageMixin(LoginRequiredMixin, ModelNameMixin):
     template_name = "task_manager/confirm_delete.html"
 
+    def form_valid(self, form: Form) -> HttpResponse:
+        try:
+            return super().form_valid(form)
+        except ProtectedError as error:
+            messages.error(
+                self.request,
+                f"Can't delete {self.model._meta.verbose_name} "
+                f"{self.object}: it is still used by "
+                f"{len(error.protected_objects)} record(s). "
+                "Reassign or delete them first.",
+            )
+            return redirect(self.get_success_url())
+
+
+class ModelPermissionMixin(PermissionRequiredMixin):
+    """Requires the Django model permission for the view's action.
+
+    Set ``permission_action`` to "add", "change" or "delete".
+    """
+
+    permission_action = ""
+
+    def get_permission_required(self) -> tuple[str, ...]:
+        opts = self.model._meta
+        codename = f"{self.permission_action}_{opts.model_name}"
+        return (f"{opts.app_label}.{codename}",)
+
+
+class ObjectPermissionMixin(UserPassesTestMixin):
+    """Asks the object itself whether the user may change or delete it.
+
+    Set ``permission_action`` to "change" or "delete".
+    """
+
+    permission_action = ""
+
+    def test_func(self) -> bool:
+        return self.get_object().can_be_managed_by(
+            self.request.user, self.permission_action
+        )
+
 
 @login_required
 def index(request: HttpRequest) -> HttpResponse:
@@ -61,7 +111,7 @@ def index(request: HttpRequest) -> HttpResponse:
     my_tasks = (
         request.user.tasks.filter(is_completed=False)
         .select_related("task_type")
-        .order_by("deadline")[:5]
+        .order_by("deadline")[:DASHBOARD_TASKS_LIMIT]
     )
     context = {
         "num_tasks": Task.objects.count(),
@@ -90,6 +140,16 @@ class TaskDetailView(LoginRequiredMixin, generic.DetailView):
         "assignees__position", "tags"
     )
 
+    def get_context_data(self, **kwargs) -> dict:
+        context = super().get_context_data(**kwargs)
+        user = self.request.user
+        context["is_assignee"] = self.object.assignees.filter(
+            pk=user.pk
+        ).exists()
+        context["can_change"] = self.object.can_be_managed_by(user, "change")
+        context["can_delete"] = self.object.can_be_managed_by(user, "delete")
+        return context
+
 
 class WorkerListView(
     LoginRequiredMixin, SearchListMixin, generic.ListView
@@ -109,6 +169,9 @@ class WorkerDetailView(LoginRequiredMixin, generic.DetailView):
         tasks = self.object.tasks.select_related("task_type")
         context["active_tasks"] = tasks.filter(is_completed=False)
         context["completed_tasks"] = tasks.filter(is_completed=True)
+        user = self.request.user
+        context["can_change"] = self.object.can_be_managed_by(user, "change")
+        context["can_delete"] = self.object.can_be_managed_by(user, "delete")
         return context
 
 
@@ -138,79 +201,121 @@ class TaskCreateView(FormPageMixin, generic.CreateView):
     form_class = TaskForm
 
 
-class TaskUpdateView(FormPageMixin, generic.UpdateView):
+class TaskUpdateView(
+    ObjectPermissionMixin, FormPageMixin, generic.UpdateView
+):
     model = Task
+    permission_action = "change"
     form_class = TaskForm
 
 
-class TaskDeleteView(DeletePageMixin, generic.DeleteView):
+class TaskDeleteView(
+    ObjectPermissionMixin, DeletePageMixin, generic.DeleteView
+):
     model = Task
+    permission_action = "delete"
     success_url = reverse_lazy("task_manager:task-list")
 
 
-class WorkerCreateView(FormPageMixin, generic.CreateView):
+class WorkerCreateView(
+    ModelPermissionMixin, FormPageMixin, generic.CreateView
+):
     model = Worker
+    permission_action = "add"
     form_class = WorkerCreationForm
 
 
-class WorkerUpdateView(FormPageMixin, generic.UpdateView):
+class WorkerUpdateView(
+    ObjectPermissionMixin, FormPageMixin, generic.UpdateView
+):
     model = Worker
+    permission_action = "change"
     form_class = WorkerUpdateForm
 
 
-class WorkerDeleteView(DeletePageMixin, generic.DeleteView):
+class WorkerDeleteView(
+    ObjectPermissionMixin, DeletePageMixin, generic.DeleteView
+):
     model = Worker
+    permission_action = "delete"
     success_url = reverse_lazy("task_manager:worker-list")
 
 
-class PositionCreateView(FormPageMixin, generic.CreateView):
+class PositionCreateView(
+    ModelPermissionMixin, FormPageMixin, generic.CreateView
+):
     model = Position
+    permission_action = "add"
     fields = "__all__"
     success_url = reverse_lazy("task_manager:position-list")
 
 
-class PositionUpdateView(FormPageMixin, generic.UpdateView):
+class PositionUpdateView(
+    ModelPermissionMixin, FormPageMixin, generic.UpdateView
+):
     model = Position
+    permission_action = "change"
     fields = "__all__"
     success_url = reverse_lazy("task_manager:position-list")
 
 
-class PositionDeleteView(DeletePageMixin, generic.DeleteView):
+class PositionDeleteView(
+    ModelPermissionMixin, DeletePageMixin, generic.DeleteView
+):
     model = Position
+    permission_action = "delete"
     success_url = reverse_lazy("task_manager:position-list")
 
 
-class TaskTypeCreateView(FormPageMixin, generic.CreateView):
+class TaskTypeCreateView(
+    ModelPermissionMixin, FormPageMixin, generic.CreateView
+):
     model = TaskType
+    permission_action = "add"
     fields = "__all__"
     success_url = reverse_lazy("task_manager:task-type-list")
 
 
-class TaskTypeUpdateView(FormPageMixin, generic.UpdateView):
+class TaskTypeUpdateView(
+    ModelPermissionMixin, FormPageMixin, generic.UpdateView
+):
     model = TaskType
+    permission_action = "change"
     fields = "__all__"
     success_url = reverse_lazy("task_manager:task-type-list")
 
 
-class TaskTypeDeleteView(DeletePageMixin, generic.DeleteView):
+class TaskTypeDeleteView(
+    ModelPermissionMixin, DeletePageMixin, generic.DeleteView
+):
     model = TaskType
+    permission_action = "delete"
     success_url = reverse_lazy("task_manager:task-type-list")
 
 
-class TagCreateView(FormPageMixin, generic.CreateView):
+class TagCreateView(
+    ModelPermissionMixin, FormPageMixin, generic.CreateView
+):
     model = Tag
+    permission_action = "add"
     fields = "__all__"
     success_url = reverse_lazy("task_manager:tag-list")
 
 
-class TagUpdateView(FormPageMixin, generic.UpdateView):
+class TagUpdateView(
+    ModelPermissionMixin, FormPageMixin, generic.UpdateView
+):
     model = Tag
+    permission_action = "change"
     fields = "__all__"
     success_url = reverse_lazy("task_manager:tag-list")
 
 
-class TagDeleteView(DeletePageMixin, generic.DeleteView):
+class TagDeleteView(
+    ModelPermissionMixin, DeletePageMixin, generic.DeleteView
+):
     model = Tag
+    permission_action = "delete"
     success_url = reverse_lazy("task_manager:tag-list")
 
 
@@ -218,6 +323,8 @@ class TagDeleteView(DeletePageMixin, generic.DeleteView):
 @require_POST
 def toggle_task_completed(request: HttpRequest, pk: int) -> HttpResponse:
     task = get_object_or_404(Task, pk=pk)
+    if not task.assignees.filter(pk=request.user.pk).exists():
+        raise PermissionDenied("Only assignees can complete this task.")
     task.is_completed = not task.is_completed
     task.save(update_fields=["is_completed"])
     return redirect(task.get_absolute_url())

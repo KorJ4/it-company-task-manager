@@ -57,6 +57,18 @@ class Worker(AbstractUser):
     def get_absolute_url(self) -> str:
         return reverse("task_manager:worker-detail", kwargs={"pk": self.pk})
 
+    def can_be_managed_by(self, user: "Worker", action: str) -> bool:
+        """Can ``user`` ``action`` ("change" or "delete") this worker?
+
+        Workers manage their own profile; anyone else needs the model
+        permission. Only a superuser can touch a superuser account.
+        """
+        if self.is_superuser and not user.is_superuser:
+            return False
+        return user.pk == self.pk or user.has_perm(
+            f"task_manager.{action}_worker"
+        )
+
 
 class Task(models.Model):
     class Priority(models.TextChoices):
@@ -94,3 +106,12 @@ class Task(models.Model):
 
     def get_absolute_url(self) -> str:
         return reverse("task_manager:task-detail", kwargs={"pk": self.pk})
+
+    def can_be_managed_by(self, user: Worker, action: str) -> bool:
+        """Can ``user`` ``action`` ("change" or "delete") this task?
+
+        Assignees can; anyone else needs the model permission.
+        """
+        return user.has_perm(f"task_manager.{action}_task") or (
+            self.assignees.filter(pk=user.pk).exists()
+        )

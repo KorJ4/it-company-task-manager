@@ -15,9 +15,15 @@ Built with Django 5.2 as the portfolio project of the Mate academy Django module
 - Full CRUD for tasks, workers, positions, task types and tags
 - Search on every list page; pagination keeps the search query
 - Login / logout; every page requires authentication
+- Permissions: only a task's assignees can mark it as done, edit or delete
+  it; workers edit only their own profile; positions, task types, tags and
+  new workers need Django model permissions (the demo user gets them through
+  the "Managers" group); only a superuser can edit or delete a superuser
+- Deleting a task type that is still in use shows a message instead of an
+  error
 - Custom user model (`Worker` extends `AbstractUser`)
 - Admin panel with filters and search
-- 27 tests (models, forms, views, admin)
+- 36 tests (models, forms, views, admin, permissions)
 - Ready for Render: split settings, PostgreSQL via `DATABASE_URL`,
   WhiteNoise for static files, gunicorn
 
@@ -35,9 +41,9 @@ git clone https://github.com/KorJ4/it-company-task-manager.git
 cd it-company-task-manager
 python -m venv venv
 source venv/bin/activate            # Windows: venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt  # app + flake8 and its plugins
 python manage.py migrate
-python manage.py load_demo_data     # demo positions, workers and tasks
+python manage.py load_demo_data     # demo data + "Managers" group
 python manage.py runserver
 ```
 
@@ -45,7 +51,8 @@ Open http://127.0.0.1:8000/ and log in with the demo user above.
 Local development uses SQLite and `config.settings.dev` (the default for
 `manage.py`).
 
-Run the tests and the linter:
+Run the tests and the linter (flake8 and its plugins come from
+`requirements-dev.txt`):
 
 ```bash
 python manage.py test
